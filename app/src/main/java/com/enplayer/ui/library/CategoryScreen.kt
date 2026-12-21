@@ -1,0 +1,498 @@
+package com.enplayer.ui.library
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.enplayer.data.LikeStatus
+import com.enplayer.data.Playlist
+import com.enplayer.data.Track
+import com.enplayer.data.isRecentlyAdded
+import com.enplayer.data.isRecentlyPlayed
+import com.enplayer.ui.icons.SvgIcon
+import com.enplayer.ui.icons.SvgPath
+import com.enplayer.ui.icons.SvgRect
+import com.enplayer.ui.theme.EnColors
+import com.enplayer.ui.theme.EnFont
+import java.text.Collator
+import java.util.Locale
+
+/** HTML: tracksViewMode. */
+enum class TracksViewMode(val id: String, val label: String, val columns: Int) {
+    List("list", "Список", 1),
+    Grid2("grid2", "2×2", 2),
+    Grid4("grid4", "4×4", 4),
+    Compact2("compact2", "Компакт", 2);
+
+    /** Порядок кнопки: ['list', 'grid2', 'grid4', 'compact2']. */
+    fun next(): TracksViewMode = entries[(ordinal + 1) % entries.size]
+}
+
+private val Gray400 = Color(0xFF9CA3AF)
+private val Gray500 = Color(0xFF6B7280)
+private val Emerald400 = Color(0xFF34D399)
+private val Rose400 = Color(0xFFFB7185)
+
+private val TrashIcon = listOf(
+    SvgPath("M3 6L5 6L21 6", fill = false, strokeWidth = 2f),
+    SvgPath("M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6", fill = false, strokeWidth = 2f),
+)
+
+private fun likeIcon(liked: Boolean) = listOf(
+    SvgPath(
+        "M9.5 9.5V5a2.3 2.3 0 0 1 2.3-2.3l2.9 6.8v10H6.2a2.2 2.2 0 0 1-2.1-1.8L3 11.5A2.2 2.2 0 0 1 5.2 9z",
+        fillOpacity = if (liked) 0.65f else 0.35f,
+    ),
+    SvgRect(16.5f, 9.5f, 4f, 10f, 1.4f),
+)
+
+/** HTML formatTime(sec). */
+fun formatTime(sec: Double): String {
+    if (!sec.isFinite() || sec < 0) return "0:00"
+    val s = sec.toInt()
+    return "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
+}
+
+private class Group(val name: String, val count: Int)
+
+private fun groupsOf(tracks: List<Track>, field: (Track) -> String): List<Group> {
+    val collator = Collator.getInstance(Locale("ru"))
+    return tracks.groupingBy(field).eachCount()
+        .map { Group(it.key, it.value) }
+        .sortedWith { a, b -> collator.compare(a.name, b.name) }
+}
+
+private fun groupField(key: String): ((Track) -> String)? = when (key) {
+    "folders" -> { t -> t.folder }
+    "albums" -> { t -> t.album }
+    "artists" -> { t -> t.artist }
+    "genres" -> { t -> t.genre }
+    "years" -> { t -> t.year }
+    "composers" -> { t -> t.composer }
+    else -> null
+}
+
+/** renderCategoryContent() из ENplayer.html. */
+@Composable
+fun CategoryScreen(
+    category: LibraryCategory,
+    subGroup: String?,
+    tracks: List<Track>,
+    playlists: List<Playlist>,
+    queueIds: List<String>,
+    viewMode: TracksViewMode,
+    onCycleView: () -> Unit,
+    onOpenSubGroup: (String) -> Unit,
+    onPlay: (String) -> Unit,
+    onLike: (String) -> Unit,
+    onDeleteTrack: (String) -> Unit,
+    onRemoveFromPlaylist: (trackId: String, playlistId: String) -> Unit,
+    onNewPlaylist: () -> Unit,
+    onDeletePlaylist: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val byId = tracks.associateBy { it.id }
+    val field = groupField(category.key)
+
+    fun LazyListScope.trackRows(list: List<Track>, playlistId: String? = null) {
+        items(list, key = { "t:${it.id}" }) { t ->
+            Box(Modifier.padding(bottom = 8.dp)) {
+                TrackRow(
+                    track = t,
+                    onPlay = { onPlay(t.id) },
+                    onLike = { onLike(t.id) },
+                    onDelete = {
+                        if (playlistId != null) onRemoveFromPlaylist(t.id, playlistId)
+                        else onDeleteTrack(t.id)
+                    },
+                )
+            }
+        }
+    }
+
+    LazyColumn(modifier.fillMaxSize()) {
+        when {
+            field != null && subGroup != null -> {
+                val list = tracks.filter { field(it) == subGroup }
+                item { BackHeader(subGroup) }
+                if (list.isEmpty()) item { EmptyText("Пусто", 48.dp) } else trackRows(list)
+            }
+
+            category.key == "folders" -> {
+                val (root, inFolders) = tracks.partition {
+                    val f = it.folder.trim()
+                    f.isEmpty() || f == "Загруженные файлы"
+                }
+                val groups = groupsOf(inFolders) { it.folder.trim() }
+                item { BackHeader(category.label) }
+                if (tracks.isEmpty()) item { EmptyText("Пусто", 56.dp) }
+                items(groups, key = { "g:${it.name}" }) { g ->
+                    GroupRow(g.name, pluralTracks(g.count), large = true, onClick = { onOpenSubGroup(g.name) }) {
+                        CoverBox(Modifier.size(40.dp), 12.dp)
+                    }
+                }
+                trackRows(root)
+            }
+
+            field != null -> {
+                val groups = groupsOf(tracks) { field(it).ifEmpty { "Неизвестно" } }
+                item { BackHeader(category.label) }
+                if (groups.isEmpty()) item {
+                    EmptyText("Добавьте аудиофайлы, чтобы увидеть ${category.label.lowercase()}", 56.dp)
+                }
+                items(groups, key = { "g:${it.name}" }) { g ->
+                    GroupRow(g.name, pluralTracks(g.count), large = false, onClick = { onOpenSubGroup(g.name) }) {
+                        CoverBox(Modifier.size(40.dp), 12.dp)
+                    }
+                }
+            }
+
+            category.key == "playlists" && subGroup != null -> {
+                val pl = playlists.find { it.id == subGroup }
+                val list = pl?.trackIds?.mapNotNull { byId[it] }.orEmpty()
+                item {
+                    BackHeader(pl?.name ?: "Плейлист") {
+                        if (pl != null) DeletePlaylistButton { onDeletePlaylist(pl.id) }
+                    }
+                }
+                if (list.isEmpty()) item { EmptyText("Плейлист пока пуст", 48.dp) }
+                else trackRows(list, subGroup)
+            }
+
+            category.key == "playlists" -> {
+                item { BackHeader("Плейлисты") { CreateButton(onNewPlaylist) } }
+                if (playlists.isEmpty()) item { EmptyText("Создайте свой первый плейлист", 56.dp) }
+                items(playlists, key = { "p:${it.id}" }) { p ->
+                    GroupRow(p.name, pluralTracks(p.trackIds.size), large = false, onClick = { onOpenSubGroup(p.id) }) {
+                        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                            SvgIcon(category.icon, category.color, size = 28.dp)
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                val list = when (category.key) {
+                    "all" -> tracks
+                    "queue" -> queueIds.mapNotNull { byId[it] }
+                    "most_played" -> tracks.filter { it.playCount > 0 }.sortedByDescending { it.playCount }
+                    "liked" -> tracks.filter { it.likeStatus == LikeStatus.Like }
+                    "disliked" -> tracks.filter { it.likeStatus == LikeStatus.Dislike }
+                    "recent_played" -> tracks.filter { it.isRecentlyPlayed() }.sortedByDescending { it.lastPlayedAt }
+                    "recent_added" -> tracks.filter { it.isRecentlyAdded() }.sortedByDescending { it.addedAt }
+                    "long" -> tracks.filter { it.duration > 300 }
+                    else -> emptyList()
+                }
+                item {
+                    BackHeader(category.label) {
+                        if (category.key == "all") ViewButton(viewMode.label, onCycleView)
+                    }
+                }
+                if (list.isEmpty()) {
+                    item { EmptyText("В этом разделе пока нет треков", 56.dp) }
+                } else if (category.key == "all" && viewMode != TracksViewMode.List) {
+                    trackGrid(list, viewMode, onPlay)
+                } else {
+                    trackRows(list)
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.trackGrid(list: List<Track>, mode: TracksViewMode, onPlay: (String) -> Unit) {
+    val gapX = when (mode) { TracksViewMode.Grid2 -> 14.dp; TracksViewMode.Grid4 -> 8.dp; else -> 12.dp }
+    val gapY = if (mode == TracksViewMode.Compact2) 8.dp else gapX
+    items(list.chunked(mode.columns), key = { "r:${it.first().id}" }) { row ->
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = gapY),
+            horizontalArrangement = Arrangement.spacedBy(gapX),
+        ) {
+            row.forEach { t ->
+                val cell = Modifier.weight(1f).clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { onPlay(t.id) },
+                )
+                if (mode == TracksViewMode.Compact2) CompactCell(t, cell)
+                else CoverCell(t, mode == TracksViewMode.Grid2, cell)
+            }
+            repeat(mode.columns - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+@Composable
+private fun CoverCell(track: Track, big: Boolean, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (big) 6.dp else 4.dp)) {
+        CoverBox(Modifier.fillMaxWidth().aspectRatio(1f), if (big) 16.dp else 12.dp)
+        Column(Modifier.padding(horizontal = if (big) 2.dp else 0.dp)) {
+            Line(
+                track.title,
+                if (big) 13.5.sp else 10.5.sp,
+                EnColors.White,
+                if (big) FontWeight.SemiBold else FontWeight.Medium,
+            )
+            Line(track.artist, if (big) 11.5.sp else 9.5.sp, if (big) Gray400 else Gray500)
+        }
+    }
+}
+
+@Composable
+private fun CompactCell(track: Track, modifier: Modifier) {
+    Row(
+        modifier
+            .drawBehind {
+                val w = 1.dp.toPx()
+                val y = size.height - w / 2f
+                drawLine(Color.White.copy(alpha = 0.06f), Offset(0f, y), Offset(size.width, y), w)
+            }
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Line(track.title, 12.5.sp, EnColors.White, FontWeight.SemiBold, Modifier.weight(1f).alignByBaseline())
+        if (track.duration > 0) {
+            Line(formatTime(track.duration), 10.sp, Gray400, modifier = Modifier.alignByBaseline())
+        }
+    }
+}
+
+/**
+ * Место под обложку (bg-black). Декодирование track.cover и DEFAULT_COVER
+ * переносится вместе с handleFiles().
+ */
+@Composable
+private fun CoverBox(modifier: Modifier, radius: Dp) {
+    Box(modifier.clip(RoundedCornerShape(radius)).background(Color.Black))
+}
+
+@Composable
+private fun Line(
+    text: String,
+    size: TextUnit,
+    color: Color,
+    weight: FontWeight = FontWeight.Normal,
+    modifier: Modifier = Modifier,
+) {
+    BasicText(
+        text = text,
+        modifier = modifier,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = TextStyle(
+            fontFamily = EnFont,
+            fontSize = size,
+            lineHeight = size * 1.5f,
+            fontWeight = weight,
+            color = color,
+        ),
+    )
+}
+
+/** backHeader(title, rightBtn): px-1 mb-4, text-2xl font-bold. */
+@Composable
+private fun BackHeader(title: String, right: @Composable () -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(
+            text = title,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(
+                fontFamily = EnFont,
+                fontSize = 24.sp,
+                lineHeight = 32.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.6).sp,
+                color = EnColors.White,
+            ),
+        )
+        right()
+    }
+}
+
+@Composable
+private fun EmptyText(text: String, vertical: Dp) {
+    BasicText(
+        text = text,
+        modifier = Modifier.fillMaxWidth().padding(vertical = vertical),
+        style = TextStyle(
+            fontFamily = EnFont,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            color = Gray400,
+            textAlign = TextAlign.Center,
+        ),
+    )
+}
+
+/** .cat-row для папок, групп и плейлистов. */
+@Composable
+private fun GroupRow(
+    title: String,
+    subtitle: String,
+    large: Boolean,
+    onClick: () -> Unit,
+    leading: @Composable () -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val bg by animateColorAsState(Color(if (pressed) 0xFF1E1E24 else 0xFF101013), tween(160), label = "groupBg")
+    val border by animateColorAsState(
+        Color.White.copy(alpha = if (pressed) 0.09f else 0.045f), tween(160), label = "groupBorder",
+    )
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier
+            .padding(bottom = 8.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, border, shape)
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 15.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        leading()
+        Column(Modifier.weight(1f)) {
+            Line(title, if (large) 15.sp else 13.sp, EnColors.White, if (large) FontWeight.Medium else FontWeight.SemiBold)
+            if (large) Spacer(Modifier.height(2.dp))
+            Line(subtitle, 11.sp, Gray400)
+        }
+        BasicText(
+            text = "›",
+            style = TextStyle(fontFamily = EnFont, fontSize = 18.sp, lineHeight = 18.sp, color = Gray500),
+        )
+    }
+}
+
+/** renderTrackRow(t). Подсветка активного трека появится вместе с плеером. */
+@Composable
+private fun TrackRow(track: Track, onPlay: () -> Unit, onLike: () -> Unit, onDelete: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val bg by animateColorAsState(Color(if (pressed) 0xFF1A1A1F else 0xFF121215), tween(150), label = "trackBg")
+    val liked = track.likeStatus == LikeStatus.Like
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(bg)
+            .clickable(interactionSource = source, indication = null, onClick = onPlay)
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CoverBox(Modifier.size(44.dp), 12.dp)
+        Column(Modifier.weight(1f)) {
+            Line(track.title, 13.sp, EnColors.White, FontWeight.SemiBold)
+            val time = if (track.duration > 0) " · " + formatTime(track.duration) else ""
+            Line(track.artist + time, 11.sp, Gray400)
+        }
+        IconAction("Понравилось", onLike) {
+            SvgIcon(likeIcon(liked), if (liked) Emerald400 else Gray500, size = 17.dp)
+        }
+        IconAction("Удалить", onDelete) { SvgIcon(TrashIcon, Gray500, size = 15.dp) }
+    }
+}
+
+@Composable
+private fun IconAction(label: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .semantics { contentDescription = label }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(6.dp),
+    ) { icon() }
+}
+
+@Composable
+private fun ViewButton(label: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        Modifier
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+    ) { Line(label, 12.sp, EnColors.White, FontWeight.SemiBold) }
+}
+
+/** .accent-btn «+ Создать»: active scale 0.96. */
+@Composable
+private fun CreateButton(onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, tween(140), label = "createScale")
+    Box(
+        Modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(50))
+            .background(EnColors.Accent)
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) { Line("+ Создать", 12.sp, EnColors.White, FontWeight.SemiBold) }
+}
+
+@Composable
+private fun DeletePlaylistButton(onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xFF141416))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(8.dp),
+    ) { SvgIcon(TrashIcon, Rose400, size = 16.dp) }
+}
