@@ -1,0 +1,164 @@
+package com.enplayer
+
+import android.graphics.Color as AndroidColor
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.enplayer.ui.icons.EnIcons
+import com.enplayer.ui.icons.SlīvgIcon
+import com.enplayer.ui.icons.SvgNode
+import com.enplayer.ui.theme.EnColors
+
+/** Same as the faux iOS home bar inside .phone-shell in ENplayer.html (line 326). */
+private const val SHOW_HOME_BAR = true
+
+private enum class EnTab(val id: String, val label: String, val icon: List<SvgNode>) {
+    LibraryHome("library_home", "Библиотека", EnIcons.NavLibrary),
+    Eq("eq", "Эквалайзер", EnIcons.NavEq),
+    Search("search", "Поиск", EnIcons.NavSearch),
+    Settings("settings", "Настройки", EnIcons.NavSettings),
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+        )
+        setContent { EnApp() }
+    }
+}
+
+@Composable
+private fun EnApp() {
+    var tabId by rememberSaveable { mutableStateOf(EnTab.LibraryHome.id) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(EnColors.ShellBg)
+    ) {
+        // .tab-scroll: padding 20px 14px 16px 14px (screens are added in later stages)
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 14.dp, top = 20.dp, end = 14.dp, bottom = 16.dp)
+        )
+
+        BottomNav(selected = tabId, onSelect = { tabId = it })
+    }
+}
+
+@Composable
+private fun BottomNav(selected: String, onSelect: (String) -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(EnColors.NavBg)
+            .drawBehind {
+                val y = 0.5.dp.toPx()
+                drawLine(
+                    color = EnColors.Border08,
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 1.dp.toPx(),
+                )
+            }
+            .navigationBarsPadding()
+            .padding(start = 6.dp, top = 7.dp, end = 6.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Row(Modifier.fillMaxWidth()) {
+            EnTab.entries.forEach { tab ->
+                NavButton(
+                    tab = tab,
+                    active = tab.id == selected,
+                    onClick = { onSelect(tab.id) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (SHOW_HOME_BAR) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(118.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(EnColors.HomeBar)
+            )
+        }
+    }
+}
+
+@Composable
+private fun NavButton(
+    tab: EnTab,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.92f else 1f, tween(140), label = "navScale")
+    val tint by animateColorAsState(
+        if (active) EnColors.Accent else EnColors.NavInactive,
+        tween(160),
+        label = "navTint",
+    )
+
+    Box(
+        modifier
+            .height(48.dp)
+            .semantics { contentDescription = tab.label }
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .graphicsLayer { scaleX = scale; scaleY = scale },
+        contentAlignment = Alignment.Center,
+    ) {
+        SvgIcon(nodes = tab.icon, tint = tint, size = 26.dp)
+    }
+}
